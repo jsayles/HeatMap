@@ -1,0 +1,124 @@
+{% extends 'body_map/base.html' %}
+
+{% block title %}Live · Personal Heat Map{% endblock %}
+
+{% block content %}
+<h1>Live reading</h1>
+<p class="hint" id="status">Looking for the board…</p>
+
+<div class="readout">
+  <div class="light" id="light" title="The color on the board's LEDs"></div>
+  <div><span class="label">Now</span> <span id="value">–</span></div>
+  <div><span class="label">Calibration</span> <span id="min">–</span> – <span id="max">–</span></div>
+  <button type="button" id="reset">Reset calibration</button>
+  <label><input type="checkbox" id="full-scale"> Full scale (0–65535)</label>
+</div>
+
+<canvas id="chart" class="chart"></canvas>
+<p class="hint">Last {{ window_seconds }} seconds. The dashed lines are the calibration: the lowest and highest readings since the last reset. Put the sensor on, let it settle, then reset.</p>
+{% csrf_token %}
+
+<script>
+  const WINDOW_MS = {{ window_seconds }} * 1000;
+  const FULL_SCALE = 65535;
+  const RANGE_THRESHOLD = 1000; // Same as the firmware: blue until the range is wider than this.
+  const samples = []; // [ms, value, min, max]
+  const canvas = document.getElementById('chart');
+  const fullScale = document.getElementById('full-scale');
+  const text = (id, value) => (document.getElementById(id).textContent = value);
+
+  // The firmware's calculate_color(): blue with no range yet, else green (min) to red (max).
+  function ledColor(value, min, max) {
+    if (max - min <= RANGE_THRESHOLD) return 'rgb(0, 0, 255)';
+    const red = Math.floor(((value - min) / (max - min)) * 255);
+    return `rgb(${red}, ${255 - red}, 0)`;
+  }
+
+  const source = new EventSource('{% url "live_stream" %}');
+  source.onmessage = (event) => {
+    const data = JSON.parse(event.data);
+    for (const [t, v, min, max] of data.samples) samples.push([t * 1000, v, min, max]);
+    const cutoff = Date.now() - WINDOW_MS;
+    while (samples.length && samples[0][0] < cutoff) samples.shift();
+
+    const age = samples.length ? Date.now() - samples[samples.length - 1][0] : Infinity;
+    if (!data.port) text('status', 'Board not found. Plug it in over USB, and close anything else using its serial port (such as screen).');
+    else if (age > 2000) text('status', `Connected on ${data.port}, waiting for readings…`);
+    else text('status', `Connected on ${data.port}`);
+  };
+  source.onerror = () => text('status', 'Lost the connection to the app. Retrying…');
+
+  document.getElementById('reset').addEventListener('click', async () => {
+    const response = await fetch('{% url "live_reset" %}', {
+      method: 'POST',
+      headers: { 'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value },
+    });
+    if (!response.ok) text('status', await response.text());
+  });
+
+  function draw() {
+    const ratio = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (canvas.width !== width * ratio || canvas.height !== height * ratio) {
+      canvas.width = width * ratio;
+      canvas.height = height * ratio;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    if (samples.length) {
+      const [, value, calMin, calMax] = samples[samples.length - 1];
+      text('value', value);
+      text('min', calMin);
+      text('max', calMax);
+      document.getElementById('light').style.background = ledColor(value, calMin, calMax);
+
+      let low = 0;
+      let high = FULL_SCALE;
+      if (!fullScale.checked) {
+        const values = samples.map((s) => s[1]);
+        const min = Math.min(...values, calMin);
+        const max = Math.max(...values, calMax);
+        const pad = Math.max((max - min) * 0.1, 50);
+        low = min - pad;
+        high = max + pad;
+      }
+      const now = Date.now();
+      const x = (t) => width - ((now - t) / WINDOW_MS) * width;
+      const y = (v) => height - ((v - low) / (high - low)) * height;
+
+      ctx.fillStyle = '#666';
+      ctx.font = '12px -apple-system, sans-serif';
+      ctx.fillText(Math.round(high), 6, 14);
+      ctx.fillText(Math.round(low), 6, height - 6);
+
+      ctx.strokeStyle = '#999';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([6, 6]);
+      for (const level of [calMin, calMax]) {
+        ctx.beginPath();
+        ctx.moveTo(0, y(level));
+        ctx.lineTo(width, y(level));
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Each segment in the color the LEDs showed for that reading.
+      ctx.lineWidth = 3;
+      for (let i = 1; i < samples.length; i++) {
+        const [t0, v0] = samples[i - 1];
+        const [t1, v1, min1, max1] = samples[i];
+        ctx.strokeStyle = ledColor(v1, min1, max1);
+        ctx.beginPath();
+        ctx.moveTo(x(t0), y(v0));
+        ctx.lineTo(x(t1), y(v1));
+        ctx.stroke();
+      }
+    }
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+</script>
+{% endblock %}

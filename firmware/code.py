@@ -1,13 +1,14 @@
+import sys
 import time
 
 import analogio
 import board
+import color
+import supervisor
 from adafruit_ble import BLERadio
 from adafruit_ble.advertising.standard import ProvideServicesAdvertisement
 from adafruit_ble.services.nordic import UARTService
 from adafruit_circuitplayground import cp
-
-import color
 
 LED_BRIGHTNESS = 0.15
 RANGE_THRESHOLD = 1000
@@ -18,6 +19,9 @@ class GSRSensor:
     def __init__(self, pin):
         self.sensor = analogio.AnalogIn(pin)
         self.value = None
+        self.reset()
+
+    def reset(self):
         self.min_value = None
         self.max_value = None
 
@@ -62,16 +66,20 @@ while True:
     if not ble.connected and not ble.advertising:
         ble.start_advertising(advertisement)
 
+    # Commands from the app over USB serial, one per line.
+    if supervisor.runtime.serial_bytes_available and sys.stdin.readline().strip() == 'reset':
+        gsr.reset()
+
     gsr_value = gsr.read()
     cp.pixels.fill(calculate_color(gsr))
 
-    line = f"{gsr_value},{gsr.min_value},{gsr.max_value}"
+    line = f'{gsr_value},{gsr.min_value},{gsr.max_value}'
 
     # USB serial (Mu plotter format).
-    print(f"({line})")
+    print(f'({line})')
 
     # BLE UART (Bluefruit Connect plotter).
     if ble.connected:
-        uart_server.write(f"{line}\n".encode())
+        uart_server.write(f'{line}\n'.encode())
 
     time.sleep(DELAY)

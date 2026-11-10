@@ -8,6 +8,7 @@ from heatmap.launch import launch
 
 urlpatterns = [
     path('', include('body_map.urls')),
+    path('live/', include('sensor.urls')),
     path('launch/', launch, name='launch'),
     path('admin/', admin.site.urls),
 ]

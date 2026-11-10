@@ -20,7 +20,10 @@ class LocalServer:
 
     def __init__(self, port, app='heatmap.asgi:application'):
         self.port = port
-        self.config = uvicorn.Config(app, host=HOST, port=port, log_level='warning')
+        # Open live streams never finish on their own, so don't wait long for them on shutdown.
+        self.config = uvicorn.Config(
+            app, host=HOST, port=port, log_level='warning', timeout_graceful_shutdown=1
+        )
         self.server = uvicorn.Server(self.config)
         self.thread = threading.Thread(target=self.server.run, daemon=True)
 

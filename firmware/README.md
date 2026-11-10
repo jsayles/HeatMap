@@ -1,6 +1,6 @@
 # Firmware
 
-CircuitPython for the Circuit Playground Bluefruit. It reads the GSR sensor on A1, colors the LED ring, and sends `value,min,max` lines over USB serial and BLE UART.
+CircuitPython for the Circuit Playground Bluefruit. It reads the GSR sensor on A1, colors the LED ring, and sends `value,min,max` lines over USB serial and BLE UART. Sending a `reset` line over USB serial clears min and max (the calibration).
 
 ## Update CircuitPython
 
